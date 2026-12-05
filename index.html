@@ -186,7 +186,7 @@
 <div class="shade" id="sheetShade"></div>
 <div id="sheet"></div>
 
-<script>window.PAGER_API = 'https://undesired-hug-retold.ngrok-free.dev'</script>
+<script>window.PAGER_API = 'https://undesired-hug-retold.ngrok-free.dev'; window.PAGER_BOT = 'DS2ClaudeBot'</script>
 <script>
 const tg = window.Telegram?.WebApp
 tg?.ready(); tg?.expand()
@@ -358,7 +358,7 @@ function showChat(c, scroll) {
   renderOpts()
   if ($('act').classList.contains('on')) renderAct()
   const pend = pending.filter(p => p.sid === c.sid)
-  const sig = JSON.stringify([c.messages.length, c.messages.at(-1)?.text?.length, c.open?.id, c.state, c.queued, pend.length, c.phase, macAsleep])
+  const sig = JSON.stringify([c.messages.length, c.messages.at(-1)?.text?.length, c.open?.id, c.state, c.queued, pend.length, c.phase, macAsleep, c.error])
   if (sig === lastSig) return
   lastSig = sig
   const box = $('msgs'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80
@@ -368,6 +368,7 @@ function showChat(c, scroll) {
   if (o?.kind === 'permission') h += `<div class="card"><h4>${esc(o.title)}</h4><pre>${esc(o.text)}</pre><div class="btns"><button class="btn" data-a="allow">Разрешить</button>${o.headless ? '<button class="btn sec" data-a="all">Разрешать всё до конца</button>' : ''}<button class="btn no" data-a="deny">Запретить</button></div></div>`
   else if (o?.kind === 'question') h += `<div class="card"><h4>${esc(o.title)}</h4><pre>${esc(o.text)}</pre><div class="btns">${o.options.map((x, i) => `<button class="btn sec" data-a="${i + 1}">${esc(x)}</button>`).join('')}</div><div class="note" style="text-align:left">или напиши свой ответ ниже</div></div>`
   else if (o?.kind === 'next') h += `<div class="note">Claude закончил — напиши, что делать дальше · <button data-a="done" style="color:var(--acc)">Хватит</button></div>`
+  if (c.error && c.state !== 'work') h += `<div class="card"><h4>⚠️ Claude не смог начать</h4><pre>${esc(c.error)}</pre></div>`
   if (c.queued) h += `<div class="note">✉️ Отправлю, когда Claude закончит: «${esc(c.queued.slice(0, 80))}»</div>`
   // отправлено, а Mac ещё не проснулся — твоё сообщение и одна крутящаяся стрелочка
   h += pend.map(p => `<div class="u">${esc(p.text)}</div>`).join('')
@@ -498,6 +499,13 @@ async function retryPending() {
 const u = tg?.initDataUnsafe?.user
 if (u) { $('meName').textContent = [u.first_name, u.last_name].filter(Boolean).join(' '); $('meAv').textContent = (u.first_name || '?')[0].toUpperCase() }
 ;(async () => {
+  // открыли не из Telegram (Safari, иконка «Команд») — без подписи Telegram мост ничего не покажет: переходим в бота
+  if (!tg?.initData && window.PAGER_BOT) {
+    const link = `https://t.me/${window.PAGER_BOT}?startapp`
+    $('msgs').innerHTML = `<div class="empty">Это приложение открывается внутри Telegram.<br><br><a href="${link}" style="color:var(--acc);font-weight:600">Открыть в Telegram</a></div>`
+    location.href = link
+    return
+  }
   await loadState()
   // Mac спит и с прошлого раза ничего не запомнено — ждём со стрелочкой, пока проснётся
   while (!state) {
