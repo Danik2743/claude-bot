@@ -70,6 +70,10 @@
   .vh { position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; pointer-events:none }
   .chip img { width:34px; height:34px; object-fit:cover; border-radius:6px }
   .chip.up { opacity:.6 }
+  .mimgs { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px }
+  .mimg { max-width:220px; max-height:260px; border-radius:10px; display:block; background:var(--surf2); min-width:60px; min-height:60px; object-fit:cover; cursor:zoom-in }
+  .imgview { position:fixed; inset:0; background:rgba(0,0,0,.88); z-index:99; display:flex; align-items:center; justify-content:center }
+  .imgview img { max-width:100%; max-height:100%; object-fit:contain }
   .chip { background:var(--surf2); border-radius:8px; padding:3px 8px; font-size:12.5px; display:flex; gap:6px; align-items:center }
   #opts { display:flex; justify-content:flex-end; align-items:center; gap:2px; padding:6px 4px 0; font-size:13.5px }
   .opt { padding:3px 7px; border-radius:7px } .opt:active { background:var(--surf) }
@@ -362,7 +366,7 @@ function showChat(c, scroll) {
   if (sig === lastSig) return
   lastSig = sig
   const box = $('msgs'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80
-  let h = (macAsleep ? `<div class="note">💤 Mac спит — показываю последнее. Что напишешь, уйдёт, когда он проснётся.</div>` : '') + c.messages.map((m, i) => m.who === 'me' ? `<div class="u">${esc(m.text)}</div>`
+  let h = (macAsleep ? `<div class="note">💤 Mac спит — показываю последнее. Что напишешь, уйдёт, когда он проснётся.</div>` : '') + c.messages.map((m, i) => m.who === 'me' ? `<div class="u">${userText(m.text)}${imgsHtml(m)}</div>`
     : `<div class="a">${md(m.text)}</div>${i === c.messages.length - 1 || c.messages[i + 1]?.who === 'me' ? `<div class="acts"><button data-copy="${i}" aria-label="Копировать"><svg class="ico" style="width:16px;height:16px" viewBox="0 0 20 20"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5v-2a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 4.5V12A1.5 1.5 0 0 0 5 13.5h1.5"/></svg></button></div>` : ''}`).join('')
   const o = c.open
   if (o?.kind === 'permission') h += `<div class="card"><h4>${esc(o.title)}</h4><pre>${esc(o.text)}</pre><div class="btns"><button class="btn" data-a="allow">Разрешить</button>${o.headless ? '<button class="btn sec" data-a="all">Разрешать всё до конца</button>' : ''}<button class="btn no" data-a="deny">Запретить</button></div></div>`
@@ -376,6 +380,7 @@ function showChat(c, scroll) {
   if (pend.length) h += `<div class="wait">${ARROW}</div>`
   else if (c.state === 'work' && !o) h += `<div class="dots ${c.phase === 'tool' ? 'swap' : 'jump'}"><i></i><i></i><i></i></div>`
   box.innerHTML = h || '<div class="empty">Пусто</div>'
+  loadImgs(box)
   box.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => { haptic(); await api('answer', { id: o.id, answer: b.dataset.a }).catch(e => alert(e.message)); lastSig = ''; loadChat(true) })
   box.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard?.writeText(c.messages[+b.dataset.copy].text); haptic(); b.style.color = 'var(--acc)' })
   if (scroll || atEnd) box.scrollTop = 1e9
@@ -435,6 +440,28 @@ txt.addEventListener('paste', e => {
   if (imgs.length) { e.preventDefault(); addFiles(imgs) }
 })
 // большое фото уменьшаем до 2048 px (JPEG) — быстрее доходит и Claude легче смотреть
+// картинки в сообщениях: присланные с iPhone (путь в тексте) и вставленные в окно Claude (id)
+const IMGRX = /\[(Картинка|Файл) с iPhone: ([^\]\s]+)(?: — открой её инструментом Read)?\]/g
+function userText(t) {
+  const imgs = []
+  const rest = String(t).replace(IMGRX, (_, kind, p) => { imgs.push(/\.(jpe?g|png|gif|webp|heic)$/i.test(p) ? `<img class="mimg" data-path="${esc(p)}" alt="">` : `<div class="chip">📎 ${esc(p.split('/').pop().replace(/^\d+-/, ''))}</div>`); return '' }).trim()
+  return (rest ? esc(rest) : '') + (imgs.length ? `<div class="mimgs">${imgs.join('')}</div>` : '')
+}
+const imgsHtml = m => m.imgs?.length ? `<div class="mimgs">${m.imgs.map(id => `<img class="mimg" data-id="${id}" alt="">`).join('')}</div>` : ''
+const imgSrc = new Map()
+function loadImgs(box) {
+  box.querySelectorAll('img.mimg:not([src])').forEach(async im => {
+    const k = im.dataset.id || im.dataset.path
+    try {
+      if (!imgSrc.has(k)) imgSrc.set(k, (await api('img', im.dataset.id ? { id: k } : { path: k })).src)
+      im.src = imgSrc.get(k); im.onclick = () => openImg(im.src)
+    } catch { im.replaceWith(Object.assign(document.createElement('span'), { className: 'note', textContent: '🖼 картинка' })) }
+  })
+}
+function openImg(src) {
+  const d = document.createElement('div'); d.className = 'imgview'; d.innerHTML = `<img src="${src}" alt="">`
+  d.onclick = () => d.remove(); document.body.appendChild(d)
+}
 async function shrink(f) {
   if (!/^image\/(jpeg|png|heic|heif|webp)$/.test(f.type) || f.size < 1.5e6) return f
   try {
