@@ -205,7 +205,7 @@ let newPrefs = { model: 'default', effort: 'default', mode: 'manual' }
 // Где мост. Страница с самого Mac — пусто (тот же адрес). Копия на GitHub Pages (она открывается всегда,
 // даже когда Mac спит) — сюда подставляется постоянный адрес ngrok (webapp/github/сделать.mjs).
 const BASE = window.PAGER_API || ''
-let macAsleep = false
+let macAsleep = false, stateErr = null
 // последнее, что пришло с Mac, — чтобы показать, пока он спит (хранится только на этом телефоне)
 const cache = { get: k => { try { return JSON.parse(localStorage['c:' + k]) } catch { return null } },
   set: (k, v) => { try { localStorage['c:' + k] = JSON.stringify(v) } catch {} } }
@@ -284,7 +284,7 @@ function pick(title, map, desc, val, done) {
 
 // ---------- боковая панель: New, Search, чаты по папкам ----------
 async function loadState() {
-  try { state = await api('state') } catch (e) { $('chats').innerHTML = `<div class="empty">${e.offline ? '💤 Mac спит' : '⚠️ ' + esc(e.message)}</div>`; return }
+  try { state = await api('state'); stateErr = null } catch (e) { stateErr = e; $('chats').innerHTML = `<div class="empty">${e.offline ? '💤 Mac спит' : '⚠️ ' + esc(e.message)}</div>`; return }
   renderSide()
 }
 function renderSide() {
@@ -472,6 +472,7 @@ if (u) { $('meName').textContent = [u.first_name, u.last_name].filter(Boolean).j
   await loadState()
   // Mac спит и с прошлого раза ничего не запомнено — ждём со стрелочкой, пока проснётся
   while (!state) {
+    if (stateErr && !stateErr.offline) { $('msgs').innerHTML = `<div class="empty">⚠️ ${esc(stateErr.message)}</div>`; return }
     $('msgs').innerHTML = `<div class="empty"><div class="wait" style="justify-content:center">${ARROW}</div>💤 Mac спит. Открою, когда проснётся.</div>`
     await new Promise(r => setTimeout(r, 4000)); await loadState()
   }
