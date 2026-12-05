@@ -66,6 +66,10 @@
   #sendb { width:32px; height:32px; border-radius:50%; background:var(--fg); color:var(--bg); display:grid; place-items:center }
   #sendb:disabled { background:var(--surf2); color:var(--dim) }
   #files { display:flex; flex-wrap:wrap; gap:6px; padding:0 4px 6px }
+  /* поле выбора файла: не display:none — иначе на iPhone выбор фото может не открыться */
+  .vh { position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; pointer-events:none }
+  .chip img { width:34px; height:34px; object-fit:cover; border-radius:6px }
+  .chip.up { opacity:.6 }
   .chip { background:var(--surf2); border-radius:8px; padding:3px 8px; font-size:12.5px; display:flex; gap:6px; align-items:center }
   #opts { display:flex; justify-content:flex-end; align-items:center; gap:2px; padding:6px 4px 0; font-size:13.5px }
   .opt { padding:3px 7px; border-radius:7px } .opt:active { background:var(--surf) }
@@ -161,7 +165,7 @@
     <div id="opts">
       <button class="opt" id="oModel"></button><button class="opt dim" id="oEffort"></button><button class="opt" id="oMode"></button><button id="ctx" class="ctx" title="Контекст"><svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="10" r="7.5" fill="none" stroke="var(--line)" stroke-width="2.4"/><circle id="ctxArc" cx="10" cy="10" r="7.5" fill="none" stroke="var(--acc)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0 47.1" transform="rotate(-90 10 10)"/></svg></button>
     </div>
-    <input type="file" id="file" multiple class="hidden">
+    <input type="file" id="file" multiple class="vh">
   </div>
 </div>
 
@@ -423,21 +427,46 @@ $('oMode').onclick = () => pick('Режим разрешений · ' + prefNote
 const txt = $('txt')
 txt.oninput = () => { txt.style.height = 'auto'; txt.style.height = txt.scrollHeight + 'px'; $('sendb').disabled = !txt.value.trim() && !files.length }
 $('bAdd').onclick = () => $('file').click()
-$('file').onchange = async () => {
-  for (const f of $('file').files) {
-    if (f.size > 15e6) { alert(`${f.name}: больше 15 МБ`); continue }
-    const data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.readAsDataURL(f) })
-    try { const r = await api('upload', { name: f.name, data }); files.push({ name: f.name, path: r.path }) } catch (e) { alert(e.message) }
+$('file').onchange = () => { const l = [...$('file').files]; $('file').value = ''; addFiles(l) }
+// вставка картинки в поле (долгое нажатие → Вставить, или ⌘V)
+txt.addEventListener('paste', e => {
+  const imgs = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean)
+  if (imgs.length) { e.preventDefault(); addFiles(imgs) }
+})
+// большое фото уменьшаем до 2048 px (JPEG) — быстрее доходит и Claude легче смотреть
+async function shrink(f) {
+  if (!/^image\/(jpeg|png|heic|heif|webp)$/.test(f.type) || f.size < 1.5e6) return f
+  try {
+    const bmp = await createImageBitmap(f)
+    const k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height))
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k)
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height)
+    const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85))
+    return b ? new File([b], (f.name || 'photo').replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : f
+  } catch { return f }
+}
+async function addFiles(list) {
+  for (let f of list) {
+    f = await shrink(f)
+    const name = f.name && f.name !== 'image.png' ? f.name : `картинка-${Date.now()}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`
+    if (f.size > 15e6) { alert(`${name}: больше 15 МБ`); continue }
+    const item = { name, img: f.type.startsWith('image/') ? URL.createObjectURL(f) : null, up: true }
+    files.push(item); renderFiles(); txt.oninput()
+    try {
+      const data = await new Promise((r, j) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.onerror = j; fr.readAsDataURL(f) })
+      item.path = (await api('upload', { name, data })).path; item.up = false
+    } catch (e) { files.splice(files.indexOf(item), 1); alert(`${name}: ${e.offline ? 'Mac спит — попробуй, когда проснётся' : e.message}`) }
+    renderFiles(); txt.oninput()
   }
-  $('file').value = ''; renderFiles(); txt.oninput()
 }
 function renderFiles() {
-  $('files').innerHTML = files.map((f, i) => `<span class="chip">📎 ${esc(f.name)}<button data-rm="${i}">✕</button></span>`).join('')
+  $('files').innerHTML = files.map((f, i) => `<span class="chip ${f.up ? 'up' : ''}">${f.img ? `<img src="${f.img}" alt="">` : '📎'} ${f.up ? 'загружаю…' : esc(f.name.slice(-24))}<button data-rm="${i}">✕</button></span>`).join('')
   $('files').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { files.splice(+b.dataset.rm, 1); renderFiles(); txt.oninput() })
 }
 $('sendb').onclick = async () => {
   let t = txt.value.trim()
-  if (files.length) t += (t ? '\n\n' : '') + files.map(f => `[Файл с iPhone: ${f.path}]`).join('\n')
+  if (files.some(f => f.up)) return alert('Подожди, файл ещё загружается')
+  if (files.length) t += (t ? '\n\n' : '') + files.map(f => `[${f.img ? 'Картинка' : 'Файл'} с iPhone: ${f.path} — открой её инструментом Read]`).join('\n')
   if (!t) return
   if (!cur) return newChat()
   $('sendb').disabled = true
