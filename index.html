@@ -378,7 +378,8 @@ function showChat(c, scroll) {
   h += pend.map(p => `<div class="u">${esc(p.text)}</div>`).join('')
   // значок внизу: стрелочка — Mac ещё спит; три точки прыгают — Claude думает; меняются местами — делает
   if (pend.length) h += `<div class="wait">${ARROW}</div>`
-  else if (c.state === 'work' && !o) h += `<div class="dots ${c.phase === 'tool' ? 'swap' : 'jump'}"><i></i><i></i><i></i></div>`
+  // Mac спит — показываем запомненное; «думает» оттуда старое, точки не показываем
+  else if (c.state === 'work' && !o && !macAsleep) h += `<div class="dots ${c.phase === 'tool' ? 'swap' : 'jump'}"><i></i><i></i><i></i></div>`
   box.innerHTML = h || '<div class="empty">Пусто</div>'
   loadImgs(box)
   box.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => { haptic(); await api('answer', { id: o.id, answer: b.dataset.a }).catch(e => alert(e.message)); lastSig = ''; loadChat(true) })
