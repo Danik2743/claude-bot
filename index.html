@@ -212,7 +212,17 @@ const MODE_D = { manual: 'Спрашивать разрешение (в Telegram
 
 let cur = null, chat = null, state = null, hist = [], histI = -1, closed = new Set(JSON.parse(localStorage.closed || '[]')), files = [], lastSig = ''
 let sent = []             // только что отправлено — кружок, пока не появится в чате
-let pending = []          // отправлено, пока Mac спал — ждёт доставки
+let pending = []          // отправлено, пока Mac спал — ждёт доставки: { sid, text, files: [{ name, img, path | data }] }
+// неотправленное храним на телефоне (IndexedDB), чтобы не пропало, если закрыть приложение
+const store = {
+  db: null,
+  open() { return this.db ||= new Promise(r => { const q = indexedDB.open('pager', 1); q.onupgradeneeded = () => q.result.createObjectStore('kv'); q.onsuccess = () => r(q.result); q.onerror = () => r(null) }) },
+  async get(k) { const d = await this.open(); return d && new Promise(r => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(null) }) },
+  async set(k, v) { const d = await this.open(); if (d) d.transaction('kv', 'readwrite').objectStore('kv').put(v, k) },
+}
+const savePending = () => store.set('pending', pending).catch(() => {})
+// текст сообщения: твой текст + ссылки на файлы на Mac (Claude откроет их сам)
+const compose = (text, fl) => [text, ...fl.map(f => `[${f.img ? 'Картинка' : 'Файл'} с iPhone: ${f.path} — открой её инструментом Read]`)].filter(Boolean).join('\n\n')
 const ARROW = '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10a6 6 0 1 1-1.8-4.3"/><path d="M14.6 2.6v3.4h-3.4"/></svg>'
 let newPrefs = { model: 'default', effort: 'default', mode: 'manual' }
 
@@ -386,7 +396,7 @@ function showChat(c, scroll) {
   sent = sent.filter(x => !(x.ok && (seen(x) || Date.now() - x.at > 60000)))
   h += sent.filter(x => x.sid === c.sid).map(x => `<div class="u">${userText(x.text)}</div><div class="stat"><span class="spin"></span>${x.ok ? 'доставлено, Claude открывает…' : 'отправляю…'}</div>`).join('')
   // отправлено, а Mac ещё не проснулся — твоё сообщение и одна крутящаяся стрелочка
-  h += pend.map(p => `<div class="u">${esc(p.text)}</div>`).join('')
+  h += pend.map(p => `<div class="u">${esc(p.text)}${(p.files || []).length ? `<div class="mimgs">${p.files.map(f => f.img ? `<img class="mimg" src="${f.img}" alt="">` : `<div class="chip">📎 ${esc(f.name)}</div>`).join('')}</div>` : ''}</div>`).join('')
   // значок внизу: стрелочка — Mac ещё спит; три точки прыгают — Claude думает; меняются местами — делает
   if (pend.length) h += `<div class="wait">${ARROW}</div>`
   // Mac спит — показываем запомненное; «думает» оттуда старое, точки не показываем
@@ -495,23 +505,35 @@ async function addFiles(list) {
     if (f.size > 15e6) { alert(`${name}: больше 15 МБ`); continue }
     const item = { name, img: f.type.startsWith('image/') ? URL.createObjectURL(f) : null, up: true }
     files.push(item); renderFiles(); txt.oninput()
+    let data
     try {
-      const data = await new Promise((r, j) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.onerror = j; fr.readAsDataURL(f) })
+      data = await new Promise((r, j) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.onerror = j; fr.readAsDataURL(f) })
+      if (item.img) item.img = `data:${f.type};base64,${data}`          // превью переживёт закрытие приложения
       item.path = (await api('upload', { name, data })).path; item.up = false
-    } catch (e) { files.splice(files.indexOf(item), 1); alert(`${name}: ${e.offline ? 'Mac спит — попробуй, когда проснётся' : e.message}`) }
+    } catch (e) {
+      // Mac спит — картинка остаётся на телефоне и уйдёт вместе с сообщением, когда он проснётся
+      if (e.offline && data) { item.data = data; item.up = false; item.wait = true }
+      else { files.splice(files.indexOf(item), 1); alert(`${name}: ${e.message}`) }
+    }
     renderFiles(); txt.oninput()
   }
 }
 function renderFiles() {
-  $('files').innerHTML = files.map((f, i) => `<span class="chip ${f.up ? 'up' : ''}">${f.img ? `<img src="${f.img}" alt="">` : '📎'} ${f.up ? 'загружаю…' : esc(f.name.slice(-24))}<button data-rm="${i}">✕</button></span>`).join('')
+  $('files').innerHTML = files.map((f, i) => `<span class="chip ${f.up ? 'up' : ''}">${f.img ? `<img src="${f.img}" alt="">` : '📎'} ${f.up ? 'загружаю…' : f.wait ? '💤 уйдёт, когда Mac проснётся' : esc(f.name.slice(-24))}<button data-rm="${i}">✕</button></span>`).join('')
   $('files').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { files.splice(+b.dataset.rm, 1); renderFiles(); txt.oninput() })
 }
 $('sendb').onclick = async () => {
-  let t = txt.value.trim()
+  const t0 = txt.value.trim()
   if (files.some(f => f.up)) return alert('Подожди, файл ещё загружается')
-  if (files.length) t += (t ? '\n\n' : '') + files.map(f => `[${f.img ? 'Картинка' : 'Файл'} с iPhone: ${f.path} — открой её инструментом Read]`).join('\n')
-  if (!t) return
+  if (!t0 && !files.length) return
   if (!cur) return newChat()
+  // есть картинка, которая ещё не дошла до Mac (он спит) — всё сообщение ждёт на телефоне
+  if (files.some(f => f.wait)) {
+    pending.push({ sid: cur, text: t0, files: files.map(({ name, img, path, data }) => ({ name, img, path, data })) })
+    txt.value = ''; files = []; renderFiles(); txt.oninput(); haptic('medium'); savePending(); retryPending()
+    lastSig = ''; if (chat) showChat(chat, true); return
+  }
+  const t = compose(t0, files)
   $('sendb').disabled = true
   // сразу показываем сообщение с крутящимся кружком, пока Mac не подтвердит
   const item = { sid: cur, text: t, at: Date.now(), ok: false }
@@ -523,7 +545,7 @@ $('sendb').onclick = async () => {
     item.ok = true; item.at = Date.now(); haptic('medium')
   } catch (e) {
     sent.splice(sent.indexOf(item), 1)
-    if (e.offline) { pending.push({ sid: cur, text: t }); haptic('medium'); retryPending() }
+    if (e.offline) { pending.push({ sid: cur, text: t, files: [] }); haptic('medium'); savePending(); retryPending() }
     else { alert(e.message); txt.value = t; txt.oninput() }
   }
   lastSig = ''; loadChat(true)
@@ -535,8 +557,11 @@ async function retryPending() {
   if (retrying) return; retrying = true
   while (pending.length) {
     const p = pending[0]
-    try { const r = await api('send', { sid: p.sid, text: p.text }); pending.shift(); if (r.ok === false) alert(r.msg) }
-    catch (e) { if (!e.offline) { pending.shift(); alert(e.message) } else await new Promise(r => setTimeout(r, 4000)) }
+    try {
+      for (const f of p.files || []) if (!f.path) { f.path = (await api('upload', { name: f.name, data: f.data })).path; delete f.data; savePending() }
+      const r = await api('send', { sid: p.sid, text: compose(p.text, p.files || []) }); pending.shift(); savePending(); if (r.ok === false) alert(r.msg)
+    }
+    catch (e) { if (!e.offline) { pending.shift(); savePending(); alert(e.message) } else await new Promise(r => setTimeout(r, 4000)) }
     lastSig = ''; if (chat) showChat(chat)
   }
   retrying = false; loadChat(true)
@@ -546,6 +571,8 @@ async function retryPending() {
 const u = tg?.initDataUnsafe?.user
 if (u) { $('meName').textContent = [u.first_name, u.last_name].filter(Boolean).join(' '); $('meAv').textContent = (u.first_name || '?')[0].toUpperCase() }
 ;(async () => {
+  // неотправленное с прошлого раза (Mac спал, приложение закрыли) — продолжаем доставлять
+  try { const saved = await store.get('pending'); if (Array.isArray(saved) && saved.length) { pending = saved; retryPending() } } catch {}
   // открыли не из Telegram (Safari, иконка «Команд») — без подписи Telegram мост ничего не покажет: переходим в бота
   if (!tg?.initData && window.PAGER_BOT) {
     const link = `https://t.me/${window.PAGER_BOT}?startapp`
