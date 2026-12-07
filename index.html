@@ -81,6 +81,7 @@
   #txt::placeholder { color:var(--dim) }
   #sendb { width:32px; height:32px; border-radius:50%; background:var(--fg); color:var(--bg); display:grid; place-items:center }
   #sendb:disabled { background:var(--surf2); color:var(--dim) }
+  #sendb.stop rect { fill:currentColor; stroke:none }
   #files { display:flex; flex-wrap:wrap; gap:6px; padding:0 4px 6px }
   /* поле выбора файла: не display:none — иначе на iPhone выбор фото может не открыться */
   .vh { position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; pointer-events:none }
@@ -433,6 +434,7 @@ function showChat(c, scroll) {
   chat = c
   $('ttlT').textContent = c.title
   renderOpts()
+  updSend()                       // ↑ или ■ — зависит от того, работает ли Claude
   const pend = pending.filter(p => p.sid === c.sid)
   // только что отправлено: убираем, когда появилось в истории / в очереди или прошла минута (до сравнения sig — иначе висит вечно)
   const seen = x => c.messages.slice(-6).some(m => m.who === 'me' && m.text.includes(x.text.slice(0, 60))) || (c.queued || '').includes(x.text.slice(0, 60))
@@ -560,7 +562,17 @@ $('oEffort').onclick = () => pick('Effort — насколько глубоко 
 $('oMode').onclick = () => pick('Режим разрешений · ' + prefNote, MODE, MODE_D, (chat?.prefs || newPrefs).mode, v => setPref('mode', v))
 
 const txt = $('txt')
-txt.oninput = () => { txt.style.height = 'auto'; txt.style.height = txt.scrollHeight + 'px'; $('sendb').disabled = !txt.value.trim() && !files.length }
+// кнопка справа: есть что отправить → ↑; Claude работает, а поле пустое → ■ Остановить (как в окне Claude)
+const ICO_UP = '<svg class="ico" viewBox="0 0 20 20" style="width:18px;height:18px"><path d="M10 16V4.5M5 9.5l5-5 5 5"/></svg>'
+const ICO_STOP = '<svg class="ico" viewBox="0 0 20 20" style="width:14px;height:14px"><rect x="3" y="3" width="14" height="14" rx="2.5"/></svg>'
+let stopAt = 0
+const stopMode = () => !txt.value.trim() && !files.length && !!cur && chat?.sid === cur && chat.state === 'work' && !macAsleep
+function updSend() {
+  const b = $('sendb'), st = stopMode()
+  if (b.classList.contains('stop') !== st) { b.classList.toggle('stop', st); b.innerHTML = st ? ICO_STOP : ICO_UP; b.setAttribute('aria-label', st ? 'Остановить' : 'Отправить') }
+  b.disabled = st ? Date.now() - stopAt < 4000 : !txt.value.trim() && !files.length
+}
+txt.oninput = () => { txt.style.height = 'auto'; txt.style.height = txt.scrollHeight + 'px'; updSend() }
 $('bAdd').onclick = () => $('file').click()
 $('file').onchange = () => { const l = [...$('file').files]; $('file').value = ''; addFiles(l) }
 // вставка картинки в поле (долгое нажатие → Вставить, или ⌘V)
@@ -627,6 +639,11 @@ function renderFiles() {
   $('files').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { files.splice(+b.dataset.rm, 1); renderFiles(); txt.oninput() })
 }
 $('sendb').onclick = async () => {
+  if (stopMode()) {
+    haptic('medium'); stopAt = Date.now(); updSend()
+    try { await api('stop', { sid: cur }) } catch (e) { alert(e.message); stopAt = 0 }
+    lastSig = ''; loadChat(true); return
+  }
   const t0 = txt.value.trim()
   if (files.some(f => f.up)) return alert('Подожди, файл ещё загружается')
   if (!t0 && !files.length) return
