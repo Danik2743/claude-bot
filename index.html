@@ -95,6 +95,7 @@
   .doing { display:flex; align-items:center; gap:10px; color:var(--dim); font-size:13px }
   .doing span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
   .doing .dots { flex:none }
+  .more { display:block; margin:4px auto 14px; padding:7px 14px; border-radius:16px; background:var(--surf2); color:var(--dim); font-size:13px }
   .chip { background:var(--surf2); border-radius:8px; padding:3px 8px; font-size:12.5px; display:flex; gap:6px; align-items:center }
   #opts { display:flex; justify-content:flex-end; align-items:center; gap:2px; padding:6px 4px 0; font-size:13.5px }
   .opt { padding:3px 7px; border-radius:7px } .opt:active { background:var(--surf) }
@@ -371,7 +372,7 @@ async function newChat(path) {
 // ---------- чат ----------
 function go(sid, fromHist) {
   if (!fromHist && sid !== hist[histI]) { hist = hist.slice(0, histI + 1); hist.push(sid); histI = hist.length - 1 }
-  cur = sid; lastSig = ''; chat = null; noRead = null
+  cur = sid; lastSig = ''; chat = null; noRead = null; showN = 60
   $('msgs').innerHTML = '<div class="empty">Загружаю…</div>'
   navBtns(); loadChat(true)
 }
@@ -381,7 +382,7 @@ $('bFwd').onclick = () => { if (histI < hist.length - 1) go(hist[++histI], true)
 
 async function loadChat(scroll) {
   if (!cur) return
-  let c; try { c = await api('chat', noRead === cur ? { sid: cur, read: false } : { sid: cur }) } catch (e) {
+  let c; try { c = await api('chat', { sid: cur, limit: showN, ...(noRead === cur ? { read: false } : {}) }) } catch (e) {
     if (e.offline && chat) { lastSig = ''; return showChat(chat, scroll) }       // Mac спит — показываем, что было
     $('msgs').innerHTML = e.offline ? `<div class="empty"><div class="wait" style="justify-content:center">${ARROW}</div>💤 Mac спит. Открою, когда проснётся.</div>` : `<div class="empty">⚠️ ${esc(e.message)}</div>`; return }
   showChat(c, scroll)
@@ -391,11 +392,12 @@ function showChat(c, scroll) {
   $('ttlT').textContent = c.title
   renderOpts()
   const pend = pending.filter(p => p.sid === c.sid)
-  const sig = JSON.stringify([c.messages.length, c.messages.at(-1)?.text?.length, c.open?.id, c.state, c.queued, pend.length, c.phase, macAsleep, c.error, sent.map(x => x.ok).join(), c.actions?.[0]?.text])
+  const sig = JSON.stringify([c.messages.length, c.messages.at(-1)?.text?.length, c.open?.id, c.state, c.queued, pend.length, c.phase, macAsleep, c.total, c.error, sent.map(x => x.ok).join(), c.actions?.[0]?.text])
   if (sig === lastSig) return
   lastSig = sig
   const box = $('msgs'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80
-  let h = (macAsleep ? `<div class="note">💤 Mac спит — показываю последнее. Что напишешь, уйдёт, когда он проснётся.</div>` : '') + c.messages.map((m, i) => m.who === 'me' ? `<div class="u">${userText(m.text)}${imgsHtml(m)}</div>`
+  // вся переписка: наверху кнопка, которая догружает более ранние сообщения
+  let h = (c.total > c.messages.length ? `<button class="more" id="more">Показать раньше · ещё ${Math.min(100, c.total - c.messages.length)} из ${c.total - c.messages.length}</button>` : '') + (macAsleep ? `<div class="note">💤 Mac спит — показываю последнее. Что напишешь, уйдёт, когда он проснётся.</div>` : '') + c.messages.map((m, i) => m.who === 'me' ? `<div class="u">${userText(m.text)}${imgsHtml(m)}</div>`
     : `<div class="a">${md(m.text)}</div>${i === c.messages.length - 1 || c.messages[i + 1]?.who === 'me' ? `<div class="acts"><button data-copy="${i}" aria-label="Копировать"><svg class="ico" style="width:16px;height:16px" viewBox="0 0 20 20"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5v-2a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 4.5V12A1.5 1.5 0 0 0 5 13.5h1.5"/></svg></button></div>` : ''}`).join('')
   const o = c.open
   if (o?.kind === 'permission') h += `<div class="card"><h4>${esc(o.title)}</h4><pre>${esc(o.text)}</pre><div class="btns"><button class="btn" data-a="allow">Разрешить</button>${o.headless ? '<button class="btn sec" data-a="all">Разрешать всё до конца</button>' : ''}<button class="btn no" data-a="deny">Запретить</button></div></div>`
@@ -415,9 +417,12 @@ function showChat(c, scroll) {
   // Mac спит — показываем запомненное; «думает» оттуда старое, точки не показываем
   else if (c.state === 'work' && !o && !macAsleep) {
     const a = c.phase === 'tool' && c.actions?.[0]
-    h += `<div class="doing"><div class="dots ${c.phase === 'tool' ? 'swap' : 'jump'}"><i></i><i></i><i></i></div><span>${a ? esc(a.tool + (a.text ? ': ' + a.text : '')) : 'думает…'}</span></div>`
+    h += `<div class="doing"><div class="dots ${c.phase === 'tool' ? 'swap' : 'jump'}"><i></i><i></i><i></i></div><span>${a ? esc(a.say || 'Working') + '…' : 'Thinking…'}</span></div>`
   }
+  const keep = scroll === 'top' ? box.scrollHeight - box.scrollTop : null
   box.innerHTML = h || '<div class="empty">Пусто</div>'
+  if (keep != null) { box.scrollTop = box.scrollHeight - keep; scroll = false }      // догрузили сверху — остаёмся на месте
+  $('more')?.addEventListener('click', () => { showN += 100; $('more').textContent = 'Загружаю…'; loadChat('top') })
   loadImgs(box)
   box.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => { haptic(); await api('answer', { id: o.id, answer: b.dataset.a }).catch(e => alert(e.message)); lastSig = ''; loadChat(true) })
   box.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard?.writeText(c.messages[+b.dataset.copy].text); haptic(); b.style.color = 'var(--acc)' })
@@ -426,7 +431,8 @@ function showChat(c, scroll) {
 
 // меню у названия: папка, новый чат в ней
 // меню у названия чата — как в окне Claude (стрелочка ▾): закрепить, непрочитанным, переименовать
-let noRead = null           // отметил непрочитанным — пока не откроешь чат заново, не считаем прочитанным
+let noRead = null
+let showN = 60              // сколько последних сообщений показывать; «Показать раньше» — ещё 100           // отметил непрочитанным — пока не откроешь чат заново, не считаем прочитанным
 function closeMenu() { $('cmenu').classList.add('hidden'); $('cmShade').classList.add('hidden'); $('ttlB').classList.remove('on'); document.onkeydown = null }
 async function chatOp(op, extra = {}) {
   try { const r = await api('chatop', { sid: cur, op, ...extra }); if (chat) { chat.title = r.title; chat.pinned = r.pinned; $('ttlT').textContent = r.title } haptic(); loadState() }
