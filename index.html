@@ -92,6 +92,7 @@
   .imgview img { max-width:100%; max-height:100%; object-fit:contain }
   .stat { font-size:12.5px; color:var(--dim); text-align:right; margin:-6px 4px 10px; display:flex; gap:6px; justify-content:flex-end; align-items:center }
   .doing { display:flex; align-items:center; gap:10px; color:var(--dim); font-size:13px }
+  .doing[hidden] { display:none }
   .doing span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
   .more { display:block; margin:4px auto 14px; padding:7px 14px; border-radius:16px; background:var(--surf2); color:var(--dim); font-size:13px }
   .chip { background:var(--surf2); border-radius:8px; padding:3px 8px; font-size:12.5px; display:flex; gap:6px; align-items:center }
@@ -186,7 +187,7 @@
     <div id="ttl"><span id="ttlT">Claude</span><button id="ttlB" aria-label="Меню чата"><svg class="ico" style="width:16px;height:16px" viewBox="0 0 20 20"><path d="m5.5 8 4.5 4.5L14.5 8"/></svg></button></div>
   <div id="cmenu" class="hidden"></div><div id="cmShade" class="hidden"></div>
   </div>
-  <div id="main"><div id="msgs"><div class="empty">Загружаю…</div></div></div>
+  <div id="main"><div id="msgs"><div id="list"><div class="empty">Загружаю…</div></div></div></div>
   <div id="composer">
     <div id="box">
       <div style="flex:1;min-width:0">
@@ -254,7 +255,10 @@ const IND_HTML = '<s></s><b><i><u></u></i><i><u></u></i><i><u></u></i></b>'
 const ARROW = `<span class="ind" data-s="send">${IND_HTML}</span>`        // статичная копия (экран «Mac спит»)
 // один и тот же элемент живёт между перерисовками — поэтому переходы send → think → do плавные
 const doing = document.createElement('div'); doing.className = 'doing'
-doing.innerHTML = `<span class="ind">${IND_HTML}</span><span></span>`
+doing.innerHTML = `<span class="ind">${IND_HTML}</span><span></span>`; doing.hidden = true
+$('msgs').append(doing)                       // всегда в #msgs после #list — перерисовка его не трогает
+// экран вместо переписки (загрузка, Mac спит, ошибка) — значок прячем
+const screen = html => { $('list').innerHTML = html; doing.hidden = true; doing.firstChild.dataset.s = '' }
 function setInd(st, label) {
   const ind = doing.firstChild, b = ind.querySelector('b'), was = ind.dataset.s
   if (was === 'send' && st !== 'send') {
@@ -272,7 +276,7 @@ let newPrefs = { model: 'default', effort: 'default', mode: 'manual' }
 // Где мост. Страница с самого Mac — пусто (тот же адрес). Копия на GitHub Pages (она открывается всегда,
 // даже когда Mac спит) — сюда подставляется постоянный адрес ngrok (webapp/github/сделать.mjs).
 const BASE = window.PAGER_API || ''
-let macAsleep = false, stateErr = null
+let macAsleep = false, stateErr = null, authStop = false
 // последнее, что пришло с Mac, — чтобы показать, пока он спит (хранится только на этом телефоне)
 const cache = { get: k => { try { return JSON.parse(localStorage['c:' + k]) } catch { return null } },
   set: (k, v) => { try { localStorage['c:' + k] = JSON.stringify(v) } catch {} } }
@@ -291,7 +295,7 @@ async function api(name, body = {}) {
   // ответ не от моста (страница ошибки туннеля) — значит, Mac спит / заблокирован без сети
   if (!j) return offline()
   macAsleep = false
-  if (!r.ok) throw new Error(j.error || r.status)
+  if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status })
   if (key) cache.set(key, j)
   return j
 }
@@ -299,8 +303,9 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 
 // ---------- markdown (как в ответах Claude: заголовки, списки, код, таблицы, ссылки) ----------
 function inline(s) {
-  return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>')
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank">$1</a>')
+  const code = []                 // код прячем, чтобы * и [ ]( ) внутри него не стали разметкой
+  return esc(s).replace(/`([^`]+)`/g, (_, c) => `\u0001${code.push(c) - 1}\u0001`).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank">$1</a>').replace(/\u0001(\d+)\u0001/g, (_, i) => `<code>${code[i]}</code>`)
 }
 function md(src) {
   const L = String(src).split('\n'), out = []; let i = 0
@@ -399,19 +404,29 @@ async function newChat(path) {
 // ---------- чат ----------
 function go(sid, fromHist) {
   if (!fromHist && sid !== hist[histI]) { hist = hist.slice(0, histI + 1); hist.push(sid); histI = hist.length - 1 }
-  cur = sid; lastSig = ''; chat = null; noRead = null; showN = 60
-  $('msgs').innerHTML = '<div class="empty">Загружаю…</div>'
+  cur = sid; lastSig = ''; chat = null; noRead = null; showN = 60; topPending = null; noMore = null
+  screen('<div class="empty">Загружаю…</div>')
   navBtns(); loadChat(true)
 }
 function navBtns() { $('bBack').disabled = histI <= 0; $('bFwd').disabled = histI >= hist.length - 1 }
 $('bBack').onclick = () => { if (histI > 0) go(hist[--histI], true) }
 $('bFwd').onclick = () => { if (histI < hist.length - 1) go(hist[++histI], true) }
 
+let inflight = 0             // сколько запросов чата в пути — опрос не запускаем поверх
+let topPending = null       // «Показать раньше»: { sid, n } — ждём более ранние, держим место прокрутки
+let noMore = null           // в этом чате раньше ничего не догрузить — кнопку прячем
 async function loadChat(scroll) {
   if (!cur) return
-  let c; try { c = await api('chat', { sid: cur, limit: showN, ...(noRead === cur ? { read: false } : {}) }) } catch (e) {
+  const sid = cur             // пока ждали ответ, могли открыть другой чат — тогда ответ выбрасываем
+  let c; inflight++
+  try { c = await api('chat', { sid, limit: showN, ...(noRead === sid ? { read: false } : {}) }) } catch (e) {
+    if (sid !== cur) return
     if (e.offline && chat) { lastSig = ''; return showChat(chat, scroll) }       // Mac спит — показываем, что было
-    $('msgs').innerHTML = e.offline ? `<div class="empty">${ARROW}<br>💤 Mac спит. Открою, когда проснётся.</div>` : `<div class="empty">⚠️ ${esc(e.message)}</div>`; return }
+    screen(e.offline ? `<div class="empty">${ARROW}<br>💤 Mac спит. Открою, когда проснётся.</div>` : `<div class="empty">⚠️ ${esc(e.message)}</div>`); return }
+  finally { inflight-- }
+  if (sid !== cur) return
+  // догружали сверху, а пришло не больше, чем было (или упёрлись в 5000) — больше раньше нечего
+  if (scroll === 'top' && topPending?.sid === sid && (c.messages.length <= topPending.n || c.messages.length >= 5000)) { noMore = sid; topPending = null; lastSig = '' }
   showChat(c, scroll)
 }
 function showChat(c, scroll) {
@@ -419,12 +434,18 @@ function showChat(c, scroll) {
   $('ttlT').textContent = c.title
   renderOpts()
   const pend = pending.filter(p => p.sid === c.sid)
-  const sig = JSON.stringify([c.messages.length, c.messages.at(-1)?.text?.length, c.open?.id, c.state, c.queued, pend.length, c.phase, macAsleep, c.total, c.error, sent.map(x => x.ok).join(), c.actions?.[0]?.text])
+  // только что отправлено: убираем, когда появилось в истории / в очереди или прошла минута (до сравнения sig — иначе висит вечно)
+  const seen = x => c.messages.slice(-6).some(m => m.who === 'me' && m.text.includes(x.text.slice(0, 60))) || (c.queued || '').includes(x.text.slice(0, 60))
+  sent = sent.filter(x => !(x.ok && (x.sid === c.sid && seen(x) || Date.now() - x.at > 60000)))
+  const sig = JSON.stringify([c.messages.length, c.messages.at(-1)?.text?.length, c.open?.id, c.state, c.queued, pend.length, c.phase, macAsleep, c.total, c.error, sent.map(x => x.ok).join(), c.actions?.[0]?.text, authStop])
   if (sig === lastSig) return
   lastSig = sig
-  const box = $('msgs'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80
-  // вся переписка: наверху кнопка, которая догружает более ранние сообщения
-  let h = (c.total > c.messages.length ? `<button class="more" id="more">Показать раньше · ещё ${Math.min(100, c.total - c.messages.length)} из ${c.total - c.messages.length}</button>` : '') + (macAsleep ? `<div class="note">💤 Mac спит — показываю последнее. Что напишешь, уйдёт, когда он проснётся.</div>` : '') + c.messages.map((m, i) => m.who === 'me' ? `<div class="u">${userText(m.text)}${imgsHtml(m)}</div>`
+  const box = $('msgs'), list = $('list'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80
+  // догрузка сверху пришла (ответ кнопки или опрос, что успел раньше) — останемся на месте
+  const top = topPending?.sid === c.sid && c.messages.length > topPending.n
+  if (top) topPending = null
+  // вся переписка: наверху кнопка, которая догружает более ранние сообщения (мост отдаёт не больше 5000)
+  let h = (c.total > c.messages.length && c.messages.length < 5000 && noMore !== c.sid ? `<button class="more" id="more">Показать раньше · ещё ${Math.min(100, c.total - c.messages.length)} из ${c.total - c.messages.length}</button>` : '') + (macAsleep ? `<div class="note">💤 Mac спит — показываю последнее. Что напишешь, уйдёт, когда он проснётся.</div>` : '') + c.messages.map((m, i) => m.who === 'me' ? `<div class="u">${userText(m.text)}${imgsHtml(m)}</div>`
     : `<div class="a">${md(m.text)}</div>${i === c.messages.length - 1 || c.messages[i + 1]?.who === 'me' ? `<div class="acts"><button data-copy="${i}" aria-label="Копировать"><svg class="ico" style="width:16px;height:16px" viewBox="0 0 20 20"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5v-2a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 4.5V12A1.5 1.5 0 0 0 5 13.5h1.5"/></svg></button></div>` : ''}`).join('')
   const o = c.open
   if (o?.kind === 'permission') h += `<div class="card"><h4>${esc(o.title)}</h4><pre>${esc(o.text)}</pre><div class="btns"><button class="btn" data-a="allow">Разрешить</button>${o.headless ? '<button class="btn sec" data-a="all">Разрешать всё до конца</button>' : ''}<button class="btn no" data-a="deny">Запретить</button></div></div>`
@@ -434,28 +455,28 @@ function showChat(c, scroll) {
   // написал, пока Claude работает: твоё сообщение ждёт, когда он закончит текущее
   if (c.queued) h += `<div class="u">${userText(c.queued)}</div><div class="stat">⏳ Claude закончит текущее и сразу прочитает</div>`
   // только что отправлено: кружок, пока сообщение не появится в истории (или не встанет в очередь)
-  const seen = x => c.messages.slice(-6).some(m => m.who === 'me' && m.text.includes(x.text.slice(0, 60))) || (c.queued || '').includes(x.text.slice(0, 60))
-  sent = sent.filter(x => !(x.ok && (seen(x) || Date.now() - x.at > 60000)))
   h += sent.filter(x => x.sid === c.sid).map(x => `<div class="u">${userText(x.text)}</div><div class="stat">${x.ok ? 'доставлено, Claude открывает…' : 'отправляю…'}</div>`).join('')
   // отправлено, а Mac ещё не проснулся — твоё сообщение и одна крутящаяся стрелочка
-  h += pend.map(p => `<div class="u">${esc(p.text)}${(p.files || []).length ? `<div class="mimgs">${p.files.map(f => f.img ? `<img class="mimg" src="${f.img}" alt="">` : `<div class="chip">📎 ${esc(f.name)}</div>`).join('')}</div>` : ''}</div>`).join('')
+  h += pend.map(p => `<div class="u">${userText(p.text)}${(p.files || []).length ? `<div class="mimgs">${p.files.map(f => f.img ? `<img class="mimg" src="${f.img}" alt="">` : `<div class="chip">📎 ${esc(f.name)}</div>`).join('')}</div>` : ''}</div>`).join('')
+  if (authStop && pend.length) h += `<div class="note">⚠️ Подпись Telegram устарела — закрой и открой приложение заново, сообщение уйдёт само.</div>`
   // значок внизу — один, перетекает: отправка (линия крутится) → думает (три точки прыгают) → делает (треугольник)
   // Mac спит — показываем запомненное; «думает» оттуда старое, его не показываем
   let ind = null
-  if (pend.length) ind = ['send', 'Waiting for Mac…']
+  if (pend.length && !authStop) ind = ['send', 'Waiting for Mac…']
   else if (sent.some(x => x.sid === c.sid)) ind = ['send', 'Sending…']
   else if (c.state === 'work' && !o && !macAsleep) {
     const a = c.phase === 'tool' && c.actions?.[0]
     ind = c.phase === 'tool' ? ['do', (a?.say || 'Working') + '…'] : ['think', 'Thinking…']
   }
-  const keep = scroll === 'top' ? box.scrollHeight - box.scrollTop : null
-  box.innerHTML = h || (ind ? '' : '<div class="empty">Пусто</div>')
-  if (ind) { setInd(...ind); box.append(doing) } else doing.firstChild.dataset.s = ''
+  const keep = top ? box.scrollHeight - box.scrollTop : null
+  list.innerHTML = h || (ind ? '' : '<div class="empty">Пусто</div>')
+  // значок не пересоздаём: показываем и переключаем, пока он в странице, — переходы плавные
+  if (ind) { doing.hidden = false; setInd(...ind) } else { doing.hidden = true; doing.firstChild.dataset.s = '' }
   if (keep != null) { box.scrollTop = box.scrollHeight - keep; scroll = false }      // догрузили сверху — остаёмся на месте
-  $('more')?.addEventListener('click', () => { showN += 100; $('more').textContent = 'Загружаю…'; loadChat('top') })
-  loadImgs(box)
-  box.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => { haptic(); await api('answer', { id: o.id, answer: b.dataset.a }).catch(e => alert(e.message)); lastSig = ''; loadChat(true) })
-  box.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard?.writeText(c.messages[+b.dataset.copy].text); haptic(); b.style.color = 'var(--acc)' })
+  $('more')?.addEventListener('click', () => { topPending = { sid: c.sid, n: c.messages.length }; showN = c.messages.length + 100; $('more').textContent = 'Загружаю…'; loadChat('top') })
+  loadImgs(list)
+  list.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => { haptic(); await api('answer', { id: o.id, answer: b.dataset.a }).catch(e => alert(e.message)); lastSig = ''; loadChat(true) })
+  list.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard?.writeText(c.messages[+b.dataset.copy].text); haptic(); b.style.color = 'var(--acc)' })
   if (scroll || atEnd) box.scrollTop = 1e9
 }
 
@@ -465,19 +486,20 @@ let noRead = null
 let showN = 60              // сколько последних сообщений показывать; «Показать раньше» — ещё 100           // отметил непрочитанным — пока не откроешь чат заново, не считаем прочитанным
 function closeMenu() { $('cmenu').classList.add('hidden'); $('cmShade').classList.add('hidden'); $('ttlB').classList.remove('on'); document.onkeydown = null }
 async function chatOp(op, extra = {}) {
-  try { const r = await api('chatop', { sid: cur, op, ...extra }); if (chat) { chat.title = r.title; chat.pinned = r.pinned; $('ttlT').textContent = r.title } haptic(); loadState() }
-  catch (e) { alert(e.offline ? 'Mac спит — попробуй, когда проснётся' : e.message) }
+  // true — получилось; при ошибке состояние чата не меняем
+  try { const r = await api('chatop', { sid: cur, op, ...extra }); if (chat) { chat.title = r.title; chat.pinned = r.pinned; $('ttlT').textContent = r.title } haptic(); loadState(); return true }
+  catch (e) { alert(e.offline ? 'Mac спит — попробуй, когда проснётся' : e.message); return false }
 }
 const MENU = () => [
   { k: 'P', t: chat?.pinned ? 'Открепить' : 'Закрепить', f: () => chatOp('pin', { on: !chat?.pinned }) },
-  { k: 'U', t: 'Отметить непрочитанным', f: async () => { noRead = cur; await chatOp('unread'); drawer('side', true) } },
+  { k: 'U', t: 'Отметить непрочитанным', f: async () => { noRead = cur; if (await chatOp('unread')) drawer('side', true); else noRead = null } },
   { k: 'R', t: 'Переименовать', f: rename },
   { k: 'F', t: 'Fork — копия чата', f: async () => { try { const r = await api('chatop', { sid: cur, op: 'fork' }); haptic(); await loadState(); go(r.sid) } catch (e) { alert(e.offline ? 'Mac спит — попробуй, когда проснётся' : e.message) } } },
   '-',
   { t: `Новый чат в «${chat?.folder || ''}»`, f: () => newChat(chat?.path) },
   { t: 'Все чаты', f: () => { drawer('side', true); loadState() } },
   '-',
-  { k: 'A', t: chat?.archived ? 'Вернуть из архива' : 'Архивировать', f: async () => { const on = !chat?.archived; await chatOp('archive', { on }); if (chat) chat.archived = on; if (on) drawer('side', true) } },
+  { k: 'A', t: chat?.archived ? 'Вернуть из архива' : 'Архивировать', f: async () => { const on = !chat?.archived; if (!await chatOp('archive', { on })) return; if (chat) chat.archived = on; if (on) drawer('side', true) } },
   { k: 'D', t: 'Удалить', red: true, f: delChat },
 ]
 // удалить: история уходит в Корзину на Mac (можно вернуть оттуда), спрашиваем перед этим
@@ -489,7 +511,7 @@ function delChat() {
     s.querySelector('#dNo').onclick = closeSheet
     s.querySelector('#dYes').onclick = async () => {
       closeSheet()
-      try { await api('chatop', { sid: cur, op: 'delete' }); haptic('medium'); cur = null; chat = null; await loadState(); drawer('side', true); $('msgs').innerHTML = '<div class="empty">Чат удалён</div>'; $('ttlT').textContent = 'Claude' }
+      try { await api('chatop', { sid: cur, op: 'delete' }); haptic('medium'); cur = null; chat = null; await loadState(); drawer('side', true); screen('<div class="empty">Чат удалён</div>'); $('ttlT').textContent = 'Claude' }
       catch (e) { alert(e.offline ? 'Mac спит — попробуй, когда проснётся' : e.message) }
     }
   })
@@ -548,10 +570,10 @@ txt.addEventListener('paste', e => {
 })
 // большое фото уменьшаем до 2048 px (JPEG) — быстрее доходит и Claude легче смотреть
 // картинки в сообщениях: присланные с iPhone (путь в тексте) и вставленные в окно Claude (id)
-const IMGRX = /\[(Картинка|Файл) с iPhone: ([^\]\s]+)(?: — открой её инструментом Read)?\]/g
+const IMGRX = /\[(Картинка|Файл) с iPhone: (.+?)(?: — открой её инструментом Read)?\]/g     // в пути бывают пробелы
 function userText(t) {
   const imgs = []
-  const rest = String(t).replace(IMGRX, (_, kind, p) => { imgs.push(/\.(jpe?g|png|gif|webp|heic)$/i.test(p) ? `<img class="mimg" data-path="${esc(p)}" alt="">` : `<div class="chip">📎 ${esc(p.split('/').pop().replace(/^\d+-/, ''))}</div>`); return '' }).trim()
+  const rest = String(t).replace(IMGRX, (_, kind, p) => { imgs.push(/\.(jpe?g|png|gif|webp|heic)$/i.test(p = p.trim()) ? `<img class="mimg" data-path="${esc(p)}" alt="">` : `<div class="chip">📎 ${esc(p.split('/').pop().replace(/^\d+-/, ''))}</div>`); return '' }).trim()
   return (rest ? esc(rest) : '') + (imgs.length ? `<div class="mimgs">${imgs.join('')}</div>` : '')
 }
 const imgsHtml = m => m.imgs?.length ? `<div class="mimgs">${m.imgs.map(id => `<img class="mimg" data-id="${id}" alt="">`).join('')}</div>` : ''
@@ -595,7 +617,7 @@ async function addFiles(list) {
     } catch (e) {
       // Mac спит — картинка остаётся на телефоне и уйдёт вместе с сообщением, когда он проснётся
       if (e.offline && data) { item.data = data; item.up = false; item.wait = true }
-      else { files.splice(files.indexOf(item), 1); alert(`${name}: ${e.message}`) }
+      else { const k = files.indexOf(item); if (k >= 0) files.splice(k, 1); alert(`${name}: ${e.message}`) }     // чип могли уже убрать ✕
     }
     renderFiles(); txt.oninput()
   }
@@ -615,20 +637,23 @@ $('sendb').onclick = async () => {
     txt.value = ''; files = []; renderFiles(); txt.oninput(); haptic('medium'); savePending(); retryPending()
     lastSig = ''; if (chat) showChat(chat, true); return
   }
-  const t = compose(t0, files)
+  const fl = files, sid = cur, t = compose(t0, fl)
   $('sendb').disabled = true
   // сразу показываем сообщение с крутящимся кружком, пока Mac не подтвердит
-  const item = { sid: cur, text: t, at: Date.now(), ok: false }
+  const item = { sid, text: t, at: Date.now(), ok: false }
   sent.push(item); txt.value = ''; files = []; renderFiles(); txt.oninput()
   lastSig = ''; if (chat) showChat(chat, true)
+  const drop = () => { const k = sent.indexOf(item); if (k >= 0) sent.splice(k, 1) }
   try {
-    const r = await api('send', { sid: cur, text: t })
+    const r = await api('send', { sid, text: t })
     if (r.ok === false) throw new Error(r.msg)
     item.ok = true; item.at = Date.now(); haptic('medium')
+    if (String(r.msg || '').startsWith('✔')) drop()      // ушло ответом на вопрос/разрешение — в истории его не будет
   } catch (e) {
-    sent.splice(sent.indexOf(item), 1)
-    if (e.offline) { pending.push({ sid: cur, text: t, files: [] }); haptic('medium'); savePending(); retryPending() }
-    else { alert(e.message); txt.value = t; txt.oninput() }
+    drop()
+    if (e.offline) { pending.push({ sid, text: t0, files: fl.map(({ name, img, path, data }) => ({ name, img, path, data })) }); haptic('medium'); savePending(); retryPending() }
+    else {   // возвращаем, что было набрано, и файлы — без служебных [Картинка с iPhone: …]
+      alert(e.message); txt.value = [t0, txt.value].filter(Boolean).join('\n\n'); files = [...fl, ...files]; renderFiles(); txt.oninput() }
   }
   lastSig = ''; loadChat(true)
 }
@@ -643,7 +668,13 @@ async function retryPending() {
       for (const f of p.files || []) if (!f.path) { f.path = (await api('upload', { name: f.name, data: f.data })).path; delete f.data; savePending() }
       const r = await api('send', { sid: p.sid, text: compose(p.text, p.files || []) }); pending.shift(); savePending(); if (r.ok === false) alert(r.msg)
     }
-    catch (e) { if (!e.offline) { pending.shift(); savePending(); alert(e.message) } else await new Promise(r => setTimeout(r, 4000)) }
+    catch (e) {
+      // подпись Telegram устарела — сообщение не теряем, ждём, пока приложение откроют заново
+      if (e.status === 401) { authStop = true; lastSig = ''; if (chat) showChat(chat); break }
+      if (!e.offline) {      // не ушло — возвращаем текст и файлы в поле, чтобы не пропали
+        pending.shift(); savePending(); alert(e.message)
+        if (p.sid === cur) { txt.value = [p.text, txt.value].filter(Boolean).join('\n\n'); files = [...(p.files || []).map(f => ({ ...f, up: false, wait: !f.path })), ...files]; renderFiles(); txt.oninput() }
+      } else await new Promise(r => setTimeout(r, 4000)) }
     lastSig = ''; if (chat) showChat(chat)
   }
   retrying = false; loadChat(true)
@@ -659,27 +690,27 @@ if (u) { $('meName').textContent = [u.first_name, u.last_name].filter(Boolean).j
   // внутри Telegram (platform не 'unknown') никуда не переходим — иначе Telegram открывает это же приложение по кругу
   // и оно «не открывается»; без подписи просто покажем, что случилось
   if (!tg?.initData && tg && tg.platform !== 'unknown') {
-    $('msgs').innerHTML = `<div class="empty">Telegram не передал подпись (версия ${esc(tg.version)}, ${esc(tg.platform)}).<br>Закрой и открой из чата с ботом.</div>`
+    screen(`<div class="empty">Telegram не передал подпись (версия ${esc(tg.version)}, ${esc(tg.platform)}).<br>Закрой и открой из чата с ботом.</div>`)
     return
   }
   if (!tg?.initData && window.PAGER_BOT) {
     // tg:// открывает Telegram сразу (переход на https://t.me из скрипта iPhone в Telegram не передаёт — остаётся в Safari)
     const app = `tg://resolve?domain=${window.PAGER_BOT}&startapp`, web = `https://t.me/${window.PAGER_BOT}?startapp`
-    $('msgs').innerHTML = `<div class="empty">Это приложение открывается внутри Telegram.<br><br><a href="${app}" style="color:var(--acc);font-weight:600;font-size:17px">Открыть в Telegram</a><br><br><small><a href="${web}" style="color:var(--dim)">или по ссылке t.me</a></small></div>`
+    screen(`<div class="empty">Это приложение открывается внутри Telegram.<br><br><a href="${app}" style="color:var(--acc);font-weight:600;font-size:17px">Открыть в Telegram</a><br><br><small><a href="${web}" style="color:var(--dim)">или по ссылке t.me</a></small></div>`)
     location.href = app
     return
   }
   await loadState()
   // Mac спит и с прошлого раза ничего не запомнено — ждём со стрелочкой, пока проснётся
   while (!state) {
-    if (stateErr && !stateErr.offline) { $('msgs').innerHTML = `<div class="empty">⚠️ ${esc(stateErr.message)}</div>`; return }
-    $('msgs').innerHTML = `<div class="empty">${ARROW}<br>💤 Mac спит. Открою, когда проснётся.</div>`
+    if (stateErr && !stateErr.offline) { screen(`<div class="empty">⚠️ ${esc(stateErr.message)}</div>`); return }
+    screen(`<div class="empty">${ARROW}<br>💤 Mac спит. Открою, когда проснётся.</div>`)
     await new Promise(r => setTimeout(r, 4000)); await loadState()
   }
   const first = state?.current || state?.groups?.[0]?.chats?.[0]?.sid
-  if (first) go(first); else { $('msgs').innerHTML = '<div class="empty">Чатов пока нет.<br>Нажми ☰ → New, чтобы начать.</div>'; renderOpts() }
+  if (first) go(first); else { screen('<div class="empty">Чатов пока нет.<br>Нажми ☰ → New, чтобы начать.</div>'); renderOpts() }
 })()
-setInterval(() => { if (cur) loadChat(false); if ($('side').classList.contains('on')) loadState() }, 3000)
+setInterval(() => { if (cur && !inflight) loadChat(false); if ($('side').classList.contains('on')) loadState() }, 3000)
 </script>
 </body>
 </html>
