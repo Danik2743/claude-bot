@@ -620,6 +620,12 @@ if (u) { $('meName').textContent = [u.first_name, u.last_name].filter(Boolean).j
   // неотправленное с прошлого раза (Mac спал, приложение закрыли) — продолжаем доставлять
   try { const saved = await store.get('pending'); if (Array.isArray(saved) && saved.length) { pending = saved; retryPending() } } catch {}
   // открыли не из Telegram (Safari, иконка «Команд») — без подписи Telegram мост ничего не покажет: переходим в бота
+  // внутри Telegram (platform не 'unknown') никуда не переходим — иначе Telegram открывает это же приложение по кругу
+  // и оно «не открывается»; без подписи просто покажем, что случилось
+  if (!tg?.initData && tg && tg.platform !== 'unknown') {
+    $('msgs').innerHTML = `<div class="empty">Telegram не передал подпись (версия ${esc(tg.version)}, ${esc(tg.platform)}).<br>Закрой и открой из чата с ботом.</div>`
+    return
+  }
   if (!tg?.initData && window.PAGER_BOT) {
     // tg:// открывает Telegram сразу (переход на https://t.me из скрипта iPhone в Telegram не передаёт — остаётся в Safari)
     const app = `tg://resolve?domain=${window.PAGER_BOT}&startapp`, web = `https://t.me/${window.PAGER_BOT}?startapp`
