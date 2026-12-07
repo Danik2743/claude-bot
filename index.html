@@ -91,27 +91,37 @@
   .imgview { position:fixed; inset:0; background:rgba(0,0,0,.88); z-index:99; display:flex; align-items:center; justify-content:center }
   .imgview img { max-width:100%; max-height:100%; object-fit:contain }
   .stat { font-size:12.5px; color:var(--dim); text-align:right; margin:-6px 4px 10px; display:flex; gap:6px; justify-content:flex-end; align-items:center }
-  .stat .spin { width:11px; height:11px; margin:0; border-width:1.6px }
   .doing { display:flex; align-items:center; gap:10px; color:var(--dim); font-size:13px }
   .doing span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
-  .doing .dots { flex:none }
   .more { display:block; margin:4px auto 14px; padding:7px 14px; border-radius:16px; background:var(--surf2); color:var(--dim); font-size:13px }
   .chip { background:var(--surf2); border-radius:8px; padding:3px 8px; font-size:12.5px; display:flex; gap:6px; align-items:center }
   #opts { display:flex; justify-content:flex-end; align-items:center; gap:2px; padding:6px 4px 0; font-size:13.5px }
   .opt { padding:3px 7px; border-radius:7px } .opt:active { background:var(--surf) }
   .opt.dim { color:var(--dim) }
-  .wait { color:var(--acc); padding:6px 2px 10px; display:flex }
-  .wait svg { animation:sp 1s linear infinite }
-  .dots { display:flex; gap:6px; padding:10px 4px 14px; height:8px; position:relative }
-  .dots i { width:7px; height:7px; border-radius:50%; background:var(--acc); display:block }
-  .dots.jump i { animation:jump 1.1s ease-in-out infinite }
-  .dots.jump i:nth-child(2) { animation-delay:.15s } .dots.jump i:nth-child(3) { animation-delay:.3s }
+  /* один живой значок (рисунок пользователя): отправка — толстая линия крутится вокруг бледного кружка-центра;
+     думает — линия «жидко» рвётся на три точки, они прыгают; делает — точки встают треугольником и меняются местами */
+  .ind { position:relative; width:34px; height:34px; flex:none; color:var(--acc); margin:2px 0 10px }
+  .ind > s { position:absolute; left:50%; top:50%; width:4px; height:4px; margin:-2px; border-radius:50%; background:currentColor; opacity:.2; transition:opacity .4s; text-decoration:none }
+  .ind > b { position:absolute; inset:0; filter:url(#goo); transition:transform .6s ease-in-out }
+  .ind i { position:absolute; left:50%; top:50%; width:6px; height:6px; margin:-3px; transition:transform .6s cubic-bezier(.5,0,.3,1.3) }
+  .ind u { display:block; width:100%; height:100%; border-radius:50%; background:currentColor; transition:transform .5s }
+  .ind[data-s=send] > b { animation:sp .9s linear infinite }
+  .ind[data-s=send] u { transform:scale(1.15) }
+  .ind[data-s=send] i:nth-child(1) { transform:translate(7px,0) }
+  .ind[data-s=send] i:nth-child(2) { transform:translate(10px,0) }
+  .ind[data-s=send] i:nth-child(3) { transform:translate(13px,0) }
+  .ind:not([data-s=send]) > s { opacity:0 }
+  .ind[data-s=think] i:nth-child(1) { transform:translate(-11px,0) }
+  .ind[data-s=think] i:nth-child(3) { transform:translate(11px,0) }
+  .ind[data-s=think] u { animation:jump 1.1s ease-in-out .6s infinite }
+  .ind[data-s=think] i:nth-child(2) u { animation-delay:.75s } .ind[data-s=think] i:nth-child(3) u { animation-delay:.9s }
   @keyframes jump { 0%,60%,100% { transform:translateY(0) } 30% { transform:translateY(-6px) } }
-  /* делает: три точки треугольником, по очереди меняются местами (ходят по углам) */
-  .dots.swap { width:24px; height:20px; padding:0; margin:8px 4px 14px; gap:0 }
-  .dots.swap i { position:absolute; left:0; top:0; animation:tri 2.4s ease-in-out infinite }
-  .dots.swap i:nth-child(2) { animation-delay:-.8s } .dots.swap i:nth-child(3) { animation-delay:-1.6s }
-  @keyframes tri { 0%,20% { transform:translate(8px,0) } 33%,53% { transform:translate(16px,13px) } 66%,86% { transform:translate(0,13px) } 100% { transform:translate(8px,0) } }
+  .ind[data-s=do] i:nth-child(1) { transform:translate(0,-8px) }
+  .ind[data-s=do] i:nth-child(2) { transform:translate(6.9px,4px) }
+  .ind[data-s=do] i:nth-child(3) { transform:translate(-6.9px,4px) }
+  .ind[data-s=do] > b { animation:tri 2.4s ease-in-out .6s infinite }
+  @keyframes tri { 0%,20% { transform:rotate(0) } 33%,53% { transform:rotate(120deg) } 66%,86% { transform:rotate(240deg) } 100% { transform:rotate(360deg) } }
+  .empty .ind { margin:0 auto 8px }
   .ctx { background:none; border:0; padding:4px; margin-left:4px; display:inline-flex; cursor:pointer }
   .spin { width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--acc); border-radius:50%; animation:sp .8s linear infinite; margin-left:6px }
   @keyframes sp { to { transform:rotate(360deg) } }
@@ -167,6 +177,7 @@
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="goo"><feGaussianBlur in="SourceGraphic" stdDeviation="1.8"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 16 -6"/></filter></svg>
 <div id="app">
   <div id="top">
     <button class="tb" id="bSide" aria-label="Боковая панель"><svg class="ico" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M7.5 3.5v13"/></svg></button>
@@ -239,7 +250,23 @@ const store = {
 const savePending = () => store.set('pending', pending).catch(() => {})
 // текст сообщения: твой текст + ссылки на файлы на Mac (Claude откроет их сам)
 const compose = (text, fl) => [text, ...fl.map(f => `[${f.img ? 'Картинка' : 'Файл'} с iPhone: ${f.path} — открой её инструментом Read]`)].filter(Boolean).join('\n\n')
-const ARROW = '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10a6 6 0 1 1-1.8-4.3"/><path d="M14.6 2.6v3.4h-3.4"/></svg>'
+const IND_HTML = '<s></s><b><i><u></u></i><i><u></u></i><i><u></u></i></b>'
+const ARROW = `<span class="ind" data-s="send">${IND_HTML}</span>`        // статичная копия (экран «Mac спит»)
+// один и тот же элемент живёт между перерисовками — поэтому переходы send → think → do плавные
+const doing = document.createElement('div'); doing.className = 'doing'
+doing.innerHTML = `<span class="ind">${IND_HTML}</span><span></span>`
+function setInd(st, label) {
+  const ind = doing.firstChild, b = ind.querySelector('b'), was = ind.dataset.s
+  if (was === 'send' && st !== 'send') {
+    // линия крутилась: останавливаем с того же угла и плавно докручиваем, а не прыгаем в 0
+    const m = getComputedStyle(b).transform, a = m && m !== 'none' ? Math.atan2(+m.split(',')[1], +m.split('(')[1].split(',')[0]) * 180 / Math.PI : 0
+    b.style.transition = 'none'; b.style.animation = 'none'; b.style.transform = `rotate(${a < 0 ? a + 360 : a}deg)`
+    b.offsetWidth; b.style.transition = ''; b.style.transform = 'rotate(360deg)'
+    setTimeout(() => { if (ind.dataset.s !== 'send') { b.style.transition = 'none'; b.style.transform = ''; b.style.animation = ''; b.offsetWidth; b.style.transition = '' } }, 650)
+  } else if (st === 'send') { b.style.transform = ''; b.style.animation = '' }
+  ind.dataset.s = st
+  doing.lastChild.textContent = label
+}
 let newPrefs = { model: 'default', effort: 'default', mode: 'manual' }
 
 // Где мост. Страница с самого Mac — пусто (тот же адрес). Копия на GitHub Pages (она открывается всегда,
@@ -384,7 +411,7 @@ async function loadChat(scroll) {
   if (!cur) return
   let c; try { c = await api('chat', { sid: cur, limit: showN, ...(noRead === cur ? { read: false } : {}) }) } catch (e) {
     if (e.offline && chat) { lastSig = ''; return showChat(chat, scroll) }       // Mac спит — показываем, что было
-    $('msgs').innerHTML = e.offline ? `<div class="empty"><div class="wait" style="justify-content:center">${ARROW}</div>💤 Mac спит. Открою, когда проснётся.</div>` : `<div class="empty">⚠️ ${esc(e.message)}</div>`; return }
+    $('msgs').innerHTML = e.offline ? `<div class="empty">${ARROW}<br>💤 Mac спит. Открою, когда проснётся.</div>` : `<div class="empty">⚠️ ${esc(e.message)}</div>`; return }
   showChat(c, scroll)
 }
 function showChat(c, scroll) {
@@ -409,18 +436,21 @@ function showChat(c, scroll) {
   // только что отправлено: кружок, пока сообщение не появится в истории (или не встанет в очередь)
   const seen = x => c.messages.slice(-6).some(m => m.who === 'me' && m.text.includes(x.text.slice(0, 60))) || (c.queued || '').includes(x.text.slice(0, 60))
   sent = sent.filter(x => !(x.ok && (seen(x) || Date.now() - x.at > 60000)))
-  h += sent.filter(x => x.sid === c.sid).map(x => `<div class="u">${userText(x.text)}</div><div class="stat"><span class="spin"></span>${x.ok ? 'доставлено, Claude открывает…' : 'отправляю…'}</div>`).join('')
+  h += sent.filter(x => x.sid === c.sid).map(x => `<div class="u">${userText(x.text)}</div><div class="stat">${x.ok ? 'доставлено, Claude открывает…' : 'отправляю…'}</div>`).join('')
   // отправлено, а Mac ещё не проснулся — твоё сообщение и одна крутящаяся стрелочка
   h += pend.map(p => `<div class="u">${esc(p.text)}${(p.files || []).length ? `<div class="mimgs">${p.files.map(f => f.img ? `<img class="mimg" src="${f.img}" alt="">` : `<div class="chip">📎 ${esc(f.name)}</div>`).join('')}</div>` : ''}</div>`).join('')
-  // значок внизу: стрелочка — Mac ещё спит; три точки прыгают — Claude думает; меняются местами — делает
-  if (pend.length) h += `<div class="wait">${ARROW}</div>`
-  // Mac спит — показываем запомненное; «думает» оттуда старое, точки не показываем
+  // значок внизу — один, перетекает: отправка (линия крутится) → думает (три точки прыгают) → делает (треугольник)
+  // Mac спит — показываем запомненное; «думает» оттуда старое, его не показываем
+  let ind = null
+  if (pend.length) ind = ['send', 'Waiting for Mac…']
+  else if (sent.some(x => x.sid === c.sid)) ind = ['send', 'Sending…']
   else if (c.state === 'work' && !o && !macAsleep) {
     const a = c.phase === 'tool' && c.actions?.[0]
-    h += `<div class="doing"><div class="dots ${c.phase === 'tool' ? 'swap' : 'jump'}"><i></i><i></i><i></i></div><span>${a ? esc(a.say || 'Working') + '…' : 'Thinking…'}</span></div>`
+    ind = c.phase === 'tool' ? ['do', (a?.say || 'Working') + '…'] : ['think', 'Thinking…']
   }
   const keep = scroll === 'top' ? box.scrollHeight - box.scrollTop : null
-  box.innerHTML = h || '<div class="empty">Пусто</div>'
+  box.innerHTML = h || (ind ? '' : '<div class="empty">Пусто</div>')
+  if (ind) { setInd(...ind); box.append(doing) } else doing.firstChild.dataset.s = ''
   if (keep != null) { box.scrollTop = box.scrollHeight - keep; scroll = false }      // догрузили сверху — остаёмся на месте
   $('more')?.addEventListener('click', () => { showN += 100; $('more').textContent = 'Загружаю…'; loadChat('top') })
   loadImgs(box)
@@ -643,7 +673,7 @@ if (u) { $('meName').textContent = [u.first_name, u.last_name].filter(Boolean).j
   // Mac спит и с прошлого раза ничего не запомнено — ждём со стрелочкой, пока проснётся
   while (!state) {
     if (stateErr && !stateErr.offline) { $('msgs').innerHTML = `<div class="empty">⚠️ ${esc(stateErr.message)}</div>`; return }
-    $('msgs').innerHTML = `<div class="empty"><div class="wait" style="justify-content:center">${ARROW}</div>💤 Mac спит. Открою, когда проснётся.</div>`
+    $('msgs').innerHTML = `<div class="empty">${ARROW}<br>💤 Mac спит. Открою, когда проснётся.</div>`
     await new Promise(r => setTimeout(r, 4000)); await loadState()
   }
   const first = state?.current || state?.groups?.[0]?.chats?.[0]?.sid
