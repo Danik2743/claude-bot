@@ -455,7 +455,8 @@ function showChat(c, scroll) {
   else if (o?.kind === 'next') h += `<div class="note">Claude закончил — напиши, что делать дальше · <button data-a="done" style="color:var(--acc)">Хватит</button></div>`
   if (c.error && c.state !== 'work') h += `<div class="card"><h4>⚠️ Claude не смог начать</h4><pre>${esc(c.error)}</pre></div>`
   // написал, пока Claude работает: твоё сообщение ждёт, когда он закончит текущее
-  if (c.queued) h += `<div class="u">${userText(c.queued)}</div><div class="stat">⏳ Claude закончит текущее и сразу прочитает</div>`
+  // написал, пока Claude работает — обычное сообщение: Claude прочитает его на ближайшем шаге (хук PostToolUse)
+  if (c.queued) h += `<div class="u">${userText(c.queued)}</div>`
   // только что отправлено: кружок, пока сообщение не появится в истории (или не встанет в очередь)
   h += sent.filter(x => x.sid === c.sid).map(x => `<div class="u">${userText(x.text)}</div><div class="stat">${x.ok ? 'доставлено, Claude открывает…' : 'отправляю…'}</div>`).join('')
   // отправлено, а Mac ещё не проснулся — твоё сообщение и одна крутящаяся стрелочка
