@@ -295,6 +295,8 @@ async function api(name, body = {}) {
   const j = await r.json().catch(() => null)
   // ответ не от моста (страница ошибки туннеля) — значит, Mac спит / заблокирован без сети
   if (!j) return offline()
+  // посредник: компьютер не на связи (спит) — 503 {offline:true}; 409 — нет компьютера (текст ошибки покажем ниже)
+  if (r.status === 503 && j.offline) return offline()
   macAsleep = false
   if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status })
   if (key) cache.set(key, j)
@@ -439,7 +441,7 @@ function showChat(c, scroll) {
   // только что отправлено: убираем, когда появилось в истории / в очереди или прошла минута (до сравнения sig — иначе висит вечно)
   const seen = x => c.messages.slice(-6).some(m => m.who === 'me' && m.text.includes(x.text.slice(0, 60))) || (c.queued || '').includes(x.text.slice(0, 60))
   sent = sent.filter(x => !(x.ok && (x.sid === c.sid && seen(x) || Date.now() - x.at > 60000)))
-  const sig = JSON.stringify([c.messages.length, c.messages.at(-1)?.text?.length, c.open?.id, c.state, c.queued, pend.length, c.phase, macAsleep, c.total, c.error, sent.map(x => x.ok).join(), c.actions?.[0]?.text, authStop])
+  const sig = JSON.stringify([c.messages.length, c.messages.at(-1)?.text?.length, c.open?.id, c.state, c.queued, pend.length, c.phase, macAsleep, c.total, c.error, sent.map(x => x.ok).join(), c.actions?.[0]?.text, c.agents, authStop])
   if (sig === lastSig) return
   lastSig = sig
   const box = $('msgs'), list = $('list'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80
@@ -452,7 +454,7 @@ function showChat(c, scroll) {
   const o = c.open
   if (o?.kind === 'permission') h += `<div class="card"><h4>${esc(o.title)}</h4><pre>${esc(o.text)}</pre><div class="btns"><button class="btn" data-a="allow">Разрешить</button>${o.headless ? '<button class="btn sec" data-a="all">Разрешать всё до конца</button>' : ''}<button class="btn no" data-a="deny">Запретить</button></div></div>`
   else if (o?.kind === 'question') h += `<div class="card"><h4>${esc(o.title)}</h4><pre>${esc(o.text)}</pre><div class="btns">${o.options.map((x, i) => `<button class="btn sec" data-a="${i + 1}">${esc(x)}</button>`).join('')}</div><div class="note" style="text-align:left">или напиши свой ответ ниже</div></div>`
-  else if (o?.kind === 'next') h += `<div class="note">Claude закончил — напиши, что делать дальше · <button data-a="done" style="color:var(--acc)">Хватит</button></div>`
+  // «Claude закончил — напиши… · Хватит» не показываем (решение пользователя): просто пиши в поле
   if (c.error && c.state !== 'work') h += `<div class="card"><h4>⚠️ Claude не смог начать</h4><pre>${esc(c.error)}</pre></div>`
   // написал, пока Claude работает: твоё сообщение ждёт, когда он закончит текущее
   // написал, пока Claude работает — обычное сообщение: Claude прочитает его на ближайшем шаге (хук PostToolUse)
@@ -467,9 +469,9 @@ function showChat(c, scroll) {
   let ind = null
   if (pend.length && !authStop) ind = ['send', 'Waiting for Mac…']
   else if (sent.some(x => x.sid === c.sid)) ind = ['send', 'Sending…']
-  else if (c.state === 'work' && !o && !macAsleep) {
+  else if (c.state === 'work' && (!o || o.kind === 'next') && !macAsleep) {
     const a = c.phase === 'tool' && c.actions?.[0]
-    ind = c.phase === 'tool' ? ['do', (a?.say || 'Working') + '…'] : ['think', 'Thinking…']
+    ind = c.phase === 'tool' ? ['do', (a?.say || 'Working') + '…'] : c.agents ? ['do', 'Agents working…'] : ['think', 'Thinking…']
   }
   const keep = top ? box.scrollHeight - box.scrollTop : null
   list.innerHTML = h || (ind ? '' : '<div class="empty">Пусто</div>')
